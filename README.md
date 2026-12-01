@@ -1,180 +1,83 @@
 <p align="center">
-  <img src="https://query.farm/media-kit/products/vgi/vgi-logo.png" alt="Vector Gateway Interface (VGI)" width="320">
+  <a href="https://query.farm">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://query.farm/media-kit/logo/wordmark-dark.svg">
+      <img src="https://query.farm/media-kit/logo/wordmark-light.svg" alt="Query.Farm" width="300">
+    </picture>
+  </a>
 </p>
 
-<p align="center"><em>A <a href="https://query.farm">Query.Farm</a> VGI worker for DuckDB.</em></p>
+<h1 align="center">Parse Windows Event Logs (.evtx) into Rows in DuckDB</h1>
 
-# Parse Windows Event Logs (.evtx) into Rows in DuckDB
+<p align="center">
+  <a href="https://github.com/Query-farm/vgi-evtx/actions/workflows/ci.yml"><img src="https://github.com/Query-farm/vgi-evtx/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/Query-farm/vgi-evtx/releases/latest"><img src="https://img.shields.io/github/v/release/Query-farm/vgi-evtx?sort=semver&color=45632F" alt="Latest release"></a>
+  <a href="https://query.farm/products/orchard/connectors/evtx/"><img src="https://img.shields.io/badge/docs-Orchard-D9A441" alt="Documentation on Orchard"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
+  <a href="https://query.farm/vgi/"><img src="https://query.farm/media-kit/shields/vgi-worker.svg" alt="vgi worker: query.farm" height="20"></a>
+</p>
 
-> **vgi-evtx** · a [Query.Farm](https://query.farm) VGI worker
+<p align="center"><b>vgi-evtx</b> · a <a href="https://query.farm/vgi/">VGI</a> worker by <a href="https://query.farm">Query.Farm</a></p>
 
 A [VGI](https://query.farm) worker (Rust, a compiled binary) that parses
 **Windows Event Log (`.evtx`) files** into rows for DuckDB / SQL over Apache
 Arrow. DuckDB launches the worker and talks to it over Arrow IPC; the functions
 appear under the catalog `evtx`, schema `main`.
 
-This is a **defensive DFIR tool**: it turns a `.evtx` file (which often comes
-from a *compromised* host and must be treated as hostile input) into structured
-rows you can query, and it preserves the full normalized event JSON so the
-output composes with [`vgi-sigma`](../vgi-sigma)'s
-`sigma_match(event_json, rule)`. It is pure parsing — no network access.
-
-```sql
-LOAD vgi;
-ATTACH 'evtx' (TYPE vgi, LOCATION 'github-auto://Query-farm/vgi-evtx@v0.5.0');
-SET search_path = 'evtx.main';
-
--- A small sample Security log, pinned to a release tag so it resolves anywhere.
--- Table-function arguments must be constants (not subqueries), so fetch the
--- bytes into a variable first; a local file can also be passed as a VARCHAR
--- path, e.g. evtx_records('Security.evtx').
-SET VARIABLE evtx_sample = (SELECT content FROM read_blob('https://raw.githubusercontent.com/Query-farm/vgi-evtx/v0.4.0/test/sql/data/sample-security.evtx'));
-
--- One row per event record (7 rows for the sample).
-SELECT record_id, event_id, provider, channel, time_created
-FROM evtx_records(getvariable('evtx_sample'))
-ORDER BY record_id;
-
--- Non-evtx bytes simply yield no rows.
-SELECT count(*) FROM evtx_records('not a real evtx'::BLOB);  -- 0
-
--- Label each record with the built-in Windows Event ID reference
--- (meaning is NULL for ids the reference does not catalogue).
-SELECT r.record_id, r.event_id, ref.name AS meaning
-FROM evtx_records(getvariable('evtx_sample')) AS r
-LEFT JOIN windows_event_id_reference AS ref USING (event_id, channel)
-ORDER BY r.record_id;
-
--- How many records? Is it a real .evtx?
-SELECT evtx_record_count(getvariable('evtx_sample'));  -- 7
-SELECT is_valid_evtx(getvariable('evtx_sample'));      -- true
-
--- Compose with vgi-sigma over the preserved full event JSON:
---   SELECT * FROM evtx_records(getvariable('evtx_sample'))
---   WHERE sigma_match(event_json, '<rule yaml>');
-```
+<p align="center">
+  <a href="https://query.farm/products/orchard/connectors/evtx/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://query.farm/media-kit/products/orchard/orchard-banner-dark.png">
+      <img src="https://query.farm/media-kit/products/orchard/orchard-banner-light.png" alt="Documentation and hosting on Orchard: every function and table with runnable examples; run it yourself or let Query.Farm host it" width="640">
+    </picture>
+  </a>
+</p>
 
 ## Quick start
 
-Every [GitHub release](https://github.com/Query-farm/vgi-evtx/releases) ships a prebuilt worker binary. The `vgi` extension downloads the one for your platform, checks its SHA-256 and caches it, so there is nothing to install besides DuckDB:
-
 ```sql
-INSTALL vgi FROM community;
-LOAD vgi;
+SET allow_extension_repositories = 'allowed';
 
-ATTACH 'evtx' AS evtx (TYPE vgi, LOCATION 'github-auto://Query-farm/vgi-evtx@v0.5.0');
+CREATE EXTENSION REPOSITORY IF NOT EXISTS query_farm
+    WITH PREFIX 'https://duckdb-extensions.query.farm';
 
--- Validate that a file's bytes (a sample Security log) are a parseable .evtx.
-SELECT evtx.main.is_valid_evtx((SELECT content FROM read_blob('https://raw.githubusercontent.com/Query-farm/vgi-evtx/v0.4.0/test/sql/data/sample-security.evtx')));
+INSTALL vgi FROM query_farm;
+LOAD vgi FROM query_farm;
 
--- Count how many event records the sample contains (7).
-SELECT evtx.main.evtx_record_count((SELECT content FROM read_blob('https://raw.githubusercontent.com/Query-farm/vgi-evtx/v0.4.0/test/sql/data/sample-security.evtx')));
+ATTACH 'evtx' AS evtx (
+  TYPE vgi,
+  LOCATION 'github-auto://Query-farm/vgi-evtx'
+);
+
+-- Look up the meaning and DFIR relevance of a single Windows event id.
+SELECT name, dfir_use
+FROM evtx.main.windows_event_id_reference
+WHERE event_id = 4688;
+
+-- List the curated Security-channel event ids in numeric order.
+SELECT event_id, name
+FROM evtx.main.windows_event_id_reference
+WHERE channel = 'Security'
+ORDER BY event_id;
+
+-- Non-evtx bytes yield zero rows from evtx_records (hostile input is
+-- handled, never an error).
+SELECT count(*) AS n FROM evtx.main.evtx_records('not a real evtx'::BLOB);
 ```
 
-Prebuilt binaries cover macOS (Apple silicon), Linux (x86-64 and arm64). `github-auto://` needs an explicit release tag; change `@v0.5.0` to move to a newer release.
+## Documentation
 
-### Other ways to run it
+- **[Orchard: Parse Windows Event Logs (.evtx) into Rows](https://query.farm/products/orchard/connectors/evtx/)**: every function and table, with examples you can run, and setup for each way to run the worker (release binary, signed Docker image, or your own server).
+- [Catalog reference](https://query.farm/products/orchard/connectors/evtx/#catalog): the full list of functions and tables with their arguments and columns.
+- [Executed notebooks](notebooks/README.md): worked analyses using the published worker.
+- [What is VGI?](https://query.farm/vgi/): the protocol that connects workers like this one to DuckDB.
 
-- **Docker** (the image bundles the worker; needs a container runtime):
-
-  ```sql
-  ATTACH 'evtx' AS evtx (TYPE vgi, LOCATION 'docker://ghcr.io/query-farm/vgi-evtx:0.5.0');
-  ```
-
-- **Manual download.** Download the archive for your platform from the [releases page](https://github.com/Query-farm/vgi-evtx/releases), verify it against its `.sha256` file (a cosign `.cosign.bundle` is published alongside), unpack it, and set `LOCATION` to the path of the extracted worker executable.
-
-### Build from source
-
-To build the worker yourself, see [Building & testing](#building--testing).
-
-## Functions
-
-### Table
-
-| Function | Columns | Description |
-| --- | --- | --- |
-| `evtx_records(input)` | `record_id BIGINT, event_id INT, provider VARCHAR, channel VARCHAR, computer VARCHAR, level INT, time_created TIMESTAMP, event_json VARCHAR` | One row per event record. `event_json` carries the full normalized event JSON. |
-
-`input` is a **constant** (DuckDB table functions take constant arguments): a
-`.evtx` file as a **BLOB** (inline bytes) or a **VARCHAR** path to a `.evtx`
-file. The convenience columns are lifted from the `Event.System` block; anything
-else (e.g. `EventData`) is available in `event_json`.
-
-### Scalar
-
-| Function | Returns | Description |
-| --- | --- | --- |
-| `evtx_record_count(input)` | `BIGINT` | Number of event records (`0` for malformed/garbage input). |
-| `is_valid_evtx(input)` | `BOOLEAN` | True if the input has the `ElfFile` magic and the parser constructs. |
-
-For the scalars, `input` is a BLOB or a VARCHAR path, taken from a row column.
-
-The worker build version is published as the catalog's `implementation_version`
-(read it from `vgi_catalogs()`), not as a scalar function.
-
-## Hostile-input handling
-
-`.evtx` files handed to a DFIR tool routinely come from compromised hosts and may
-be truncated, corrupted, or deliberately malformed to crash the parser. Every
-entry point is hardened:
-
-- **Never panics / crashes.** Parser construction and per-record iteration run
-  under `catch_unwind`; a caught panic is downgraded to "no rows / invalid".
-- **Bounded work.** Input is capped at 256 MiB and per-file output at 5,000,000
-  records before parsing begins.
-- **Magic pre-check.** A file without the `ElfFile\0` header is rejected up front.
-- **Skips bad records.** A single unparseable record never aborts the rest of the
-  file; an unreadable VARCHAR path yields no usable input.
-- **NULL semantics.** `NULL` input → `NULL` (scalars) / no rows (`evtx_records`).
-  A garbage BLOB beside a good one in the same batch does not affect the good
-  result.
-
-## NULL handling
-
-`NULL` input yields `NULL` for the scalars and zero rows for `evtx_records`.
-Malformed / truncated / garbage input yields `0` / `false` / no rows.
-
-## Building & testing
-
-```sh
-cargo build --release            # produces target/release/evtx-worker
-cargo test --workspace           # pure-Rust + Arrow-boundary unit/integration tests
-make test-sql                    # DuckDB sqllogictest E2E (needs haybarn-unittest)
-make lint                        # clippy -D warnings + rustfmt --check
-```
-
-The SQL E2E suite uses [`haybarn-unittest`](https://pypi.org/project/haybarn-unittest/)
-(`uv tool install --prerelease allow 'haybarn-unittest>=2.0.1rc3,<2.1'`).
-
-## The `.evtx` parser
-
-Parsing is delegated to the pure-Rust [`evtx`](https://crates.io/crates/evtx)
-crate (omerbenamram/evtx), dual-licensed **MIT / Apache-2.0**. We pin `evtx =
-"0.8.5"` deliberately: evtx ≥ 0.10 is edition 2024 (uses let-chains) and requires
-rustc ≥ 1.88, which would bump the workspace MSRV above the pinned 1.86. 0.8.5 is
-edition 2021 and builds cleanly on 1.86. We build it with `default-features =
-false` to drop its optional logging feature (which transitively pulls a `time`
-that also requires rustc 1.88).
-
-## Test fixture
-
-`test/sql/data/sample-security.evtx` is a small (68 KB) clean Windows Security
-event log from the `evtx` crate's own test corpus. See
-`test/sql/data/README.md` for source and attribution.
+<p align="center">
+  <a href="https://query.farm/vgi/"><img src="https://query.farm/media-kit/products/vgi/vgi-logo.png" alt="VGI: Vector Gateway Interface" width="160"></a>
+</p>
 
 ## License
 
-MIT © Query Farm LLC. The bundled `.evtx` parser (`evtx` crate) is MIT/Apache-2.0.
-
----
-
-## Authorship & License
-
-Written by [Query.Farm](https://query.farm).
+MIT, see [LICENSE](LICENSE). Written by [Query.Farm](https://query.farm).
 
 Copyright 2026 Query Farm LLC - https://query.farm
-
-
-## Notebooks
-
-[Executed EVTX timeline walkthrough](notebooks/README.md) preserves unlabeled events and tests a different time-bin width using the bundled public sample.
